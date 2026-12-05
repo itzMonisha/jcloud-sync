@@ -37,8 +37,8 @@ RUN mkdir -p /app/sync-folder && chown -R jcloud:jcloud /app
 
 USER jcloud
 
-# Expose metrics port
-EXPOSE 9090
+# Expose dashboard and metrics ports
+EXPOSE 8085 9090
 
 VOLUME ["/app/sync-folder"]
 

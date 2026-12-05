@@ -182,19 +182,27 @@ java -jar target/jcloud-sync-1.0.0-SNAPSHOT.jar sync --once --ai-index
 ================================================================================
 ```
 
-### 3. Continuous File System Watcher Daemon
+### 3. Continuous File System Watcher + Live Web Dashboard
 ```bash
 java -jar target/jcloud-sync-1.0.0-SNAPSHOT.jar watch --ai-index
 ```
-Recursively watches the target directory for real-time changes. Supports graceful shutdown on `Ctrl+C` (SIGINT/SIGTERM) via runtime shutdown hooks.
+Recursively watches the target directory for real-time changes and starts the embedded Web Dashboard at **`http://localhost:8085`**. Supports graceful shutdown on `Ctrl+C` (SIGINT/SIGTERM) via runtime shutdown hooks.
 
-### 4. Inspect State & Metrics
+### 4. Standalone Embedded Web Dashboard (`ui`)
+```bash
+java -jar target/jcloud-sync-1.0.0-SNAPSHOT.jar ui --ai-index
+# Or offline mode on custom port:
+java -jar target/jcloud-sync-1.0.0-SNAPSHOT.jar ui --mock --port 8085
+```
+Starts the interactive Web Dashboard (`GET /`) and JSON REST API (`GET /api/status`, `GET /api/search?q=<query>`, `POST /api/sync`) powered by Java 21 `HttpServer` and Virtual Threads.
+
+### 5. Inspect State & Metrics
 ```bash
 java -jar target/jcloud-sync-1.0.0-SNAPSHOT.jar status
 ```
 Displays tracked files, synchronization status (`SYNCED`, `PENDING`, `CONFLICT`), file sizes, and hash prefixes.
 
-### 5. Semantic Search
+### 6. Semantic Search
 ```bash
 java -jar target/jcloud-sync-1.0.0-SNAPSHOT.jar search "virtual threads"
 ```
@@ -227,6 +235,7 @@ s3Region: "us-east-1"
 s3EndpointOverride: "http://localhost:4566"   # Optional: MinIO / LocalStack URL
 debounceMs: 500                              # Coalescing window in milliseconds
 metricsPort: 9090
+dashboardPort: 8085
 conflictStrategy: "KEEP_BOTH"                # LOCAL_WINS | REMOTE_WINS | KEEP_BOTH
 aiIndexingEnabled: false                     # Set true or pass --ai-index flag
 ignorePatterns:
@@ -255,24 +264,45 @@ By enabling `PRAGMA journal_mode=WAL` and `PRAGMA synchronous=NORMAL`, reads and
 
 ---
 
-## Docker & Local MinIO Deployment
+## Live Demo Guide (Docker Compose + Web Dashboard + MinIO)
 
-`jcloud-sync` includes production Docker and Docker Compose definitions for running locally against a containerized MinIO S3 cluster.
+`jcloud-sync` includes a production Docker Compose setup pairing the synchronization engine + embedded Web Dashboard with a local MinIO S3 cluster and SQLite WAL persistence.
 
-### 1. Multi-Stage Docker Build
-Build the minimal non-root production container (`eclipse-temurin:21-jre-alpine`):
+### 1. Start the Full Stack
+```bash
+# Optional: set GEMINI_API_KEY for live Gemini summaries (falls back to local heuristics if unset)
+# export GEMINI_API_KEY="your-gemini-api-key"
+
+docker compose up -d --build
+```
+The target S3 bucket (`jcloud-sync-dev`) is auto-created automatically on startup.
+
+### 2. Open the Live Interfaces
+- **JCloudSync Web Dashboard:** [http://localhost:8085](http://localhost:8085)
+  - Displays live tracked file metrics, SHA-256 fingerprints, sync status badges, AI summaries, and clickable semantic tags.
+  - Features an interactive semantic search bar (`GET /api/search?q=...`), a **Sync Now** button (`POST /api/sync`), Dark/Light theme toggle, and 3-second auto-refresh.
+- **MinIO S3 Console:** [http://localhost:9001](http://localhost:9001) (Username: `minioadmin`, Password: `minioadmin`)
+  - Inspect the `jcloud-sync-dev` bucket directly to verify synchronized S3 objects.
+- **MinIO S3 API Endpoint:** `http://localhost:9000`
+
+### 3. Test Real-Time Sync & AI Indexing
+Drop any `.md`, `.txt`, or `.pdf` document into `./sync-folder`:
+```bash
+echo "# Distributed Systems Demo" > ./sync-folder/faculty_demo.md
+echo "End-to-end Java 21 cloud sync with MinIO S3 and SQLite WAL." >> ./sync-folder/faculty_demo.md
+```
+Within a few seconds:
+1. Check `http://localhost:8085` — `faculty_demo.md` appears with status `SYNCED`, SHA-256 fingerprint, AI summary, and semantic tags.
+2. Check `http://localhost:9001` — `faculty_demo.md` appears inside the `jcloud-sync-dev` MinIO bucket.
+3. Run a semantic CLI or API query:
+   ```bash
+   curl "http://localhost:8085/api/search?q=distributed"
+   ```
+
+### 4. Standalone Docker Image Build
 ```bash
 docker build -t jcloud-sync:latest .
 ```
-
-### 2. Run Local MinIO + JCloudSync Stack
-Start MinIO, initialize the `jcloud-sync-dev` bucket, and run `jcloud-sync` continuous daemon:
-```bash
-docker compose up -d
-```
-- **MinIO S3 API:** `http://localhost:9000`
-- **MinIO Web Console:** `http://localhost:9001` (User: `minioadmin`, Pass: `minioadmin`)
-- **Synced Folder:** Bound to `./sync-folder` on your host.
 
 ---
 

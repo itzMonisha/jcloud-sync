@@ -137,20 +137,24 @@ class GeminiMetadataExtractorTest {
         @Override
         public java.util.Optional<java.util.concurrent.Executor> executor() { return java.util.Optional.empty(); }
 
-        @Override
         @SuppressWarnings("unchecked")
-        public <T> HttpResponse<T> send(HttpRequest request, HttpResponse.BodyHandler<T> responseBodyHandler) {
+        private <T> HttpResponse<T> typedResponse() {
             return (HttpResponse<T>) response;
         }
 
         @Override
+        public <T> HttpResponse<T> send(HttpRequest request, HttpResponse.BodyHandler<T> responseBodyHandler) {
+            return typedResponse();
+        }
+
+        @Override
         public <T> java.util.concurrent.CompletableFuture<HttpResponse<T>> sendAsync(HttpRequest request, HttpResponse.BodyHandler<T> responseBodyHandler) {
-            return java.util.concurrent.CompletableFuture.completedFuture((HttpResponse<T>) response);
+            return java.util.concurrent.CompletableFuture.completedFuture(typedResponse());
         }
 
         @Override
         public <T> java.util.concurrent.CompletableFuture<HttpResponse<T>> sendAsync(HttpRequest request, HttpResponse.BodyHandler<T> responseBodyHandler, HttpResponse.PushPromiseHandler<T> pushPromiseHandler) {
-            return java.util.concurrent.CompletableFuture.completedFuture((HttpResponse<T>) response);
+            return java.util.concurrent.CompletableFuture.completedFuture(typedResponse());
         }
     }
 

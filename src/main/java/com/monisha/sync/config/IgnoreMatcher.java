@@ -9,7 +9,8 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * Matches file and directory paths against glob ignore patterns using java.nio.file.PathMatcher.
+ * Matches file and directory paths against glob ignore patterns using
+ * java.nio.file.PathMatcher.
  */
 public class IgnoreMatcher {
 
@@ -18,13 +19,12 @@ public class IgnoreMatcher {
     private final List<CompiledPattern> matchers;
 
     private static class CompiledPattern {
-        final String rawPattern;
         final PathMatcher pathMatcher;
         final boolean hasDirectorySeparator;
         final String prefixBeforeDoubleStar;
 
-        CompiledPattern(String rawPattern, PathMatcher pathMatcher, boolean hasDirectorySeparator, String prefixBeforeDoubleStar) {
-            this.rawPattern = rawPattern;
+        CompiledPattern(PathMatcher pathMatcher, boolean hasDirectorySeparator,
+                String prefixBeforeDoubleStar) {
             this.pathMatcher = pathMatcher;
             this.hasDirectorySeparator = hasDirectorySeparator;
             this.prefixBeforeDoubleStar = prefixBeforeDoubleStar;
@@ -54,7 +54,7 @@ public class IgnoreMatcher {
                 prefix = trimmed.substring(0, trimmed.length() - 3);
             }
 
-            this.matchers.add(new CompiledPattern(trimmed, pm, hasDirSep, prefix));
+            this.matchers.add(new CompiledPattern(pm, hasDirSep, prefix));
         }
     }
 
@@ -93,7 +93,8 @@ public class IgnoreMatcher {
                 return true;
             }
 
-            // 3. For directory prefix patterns like ".git/**", match the directory itself or subpaths
+            // 3. For directory prefix patterns like ".git/**", match the directory itself
+            // or subpaths
             if (cp.prefixBeforeDoubleStar != null) {
                 String normPrefix = cp.prefixBeforeDoubleStar.replace('\\', '/');
                 if (normalizedPathStr.equals(normPrefix) || normalizedPathStr.startsWith(normPrefix + "/")) {
@@ -112,10 +113,11 @@ public class IgnoreMatcher {
     }
 
     /**
-     * Checks if the target path matches ignore patterns relative to the specified base directory.
+     * Checks if the target path matches ignore patterns relative to the specified
+     * base directory.
      *
      * @param baseDir base directory to relativize against
-     * @param target target path to check
+     * @param target  target path to check
      * @return true if ignored, false otherwise
      */
     public boolean matches(Path baseDir, Path target) {

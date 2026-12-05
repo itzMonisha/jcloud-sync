@@ -82,6 +82,9 @@ public class GeminiMetadataExtractor {
         try {
             if (fileName.endsWith(".txt") || fileName.endsWith(".md")) {
                 String full = Files.readString(filePath, StandardCharsets.UTF_8);
+                if (full.startsWith("\uFEFF")) {
+                    full = full.substring(1);
+                }
                 return full.length() > MAX_EXTRACT_CHARS ? full.substring(0, MAX_EXTRACT_CHARS) : full;
             } else if (fileName.endsWith(".pdf")) {
                 return extractPdfText(filePath);

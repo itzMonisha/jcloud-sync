@@ -22,6 +22,7 @@ class SyncConfigTest {
         assertEquals("http://localhost:4566", config.getS3EndpointOverride());
         assertEquals(500, config.getDebounceMs());
         assertEquals(9090, config.getMetricsPort());
+        assertEquals(8085, config.getDashboardPort());
         assertEquals("KEEP_BOTH", config.getConflictStrategy());
         assertEquals(com.monisha.sync.engine.ConflictResolutionStrategy.KEEP_BOTH, config.getConflictResolutionStrategy());
 

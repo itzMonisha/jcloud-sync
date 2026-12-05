@@ -5,6 +5,7 @@ import com.monisha.sync.hash.FileHasher;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
+import software.amazon.awssdk.auth.credentials.AwsCredentialsProviderChain;
 import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.core.sync.RequestBody;
@@ -13,15 +14,21 @@ import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3ClientBuilder;
 import software.amazon.awssdk.services.s3.S3Configuration;
+import software.amazon.awssdk.services.s3.model.BucketAlreadyExistsException;
+import software.amazon.awssdk.services.s3.model.BucketAlreadyOwnedByYouException;
+import software.amazon.awssdk.services.s3.model.CreateBucketRequest;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.HeadBucketRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Response;
+import software.amazon.awssdk.services.s3.model.NoSuchBucketException;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.PutObjectResponse;
+import software.amazon.awssdk.services.s3.model.S3Exception;
 import software.amazon.awssdk.services.s3.model.S3Object;
 
 import java.io.IOException;
@@ -69,10 +76,11 @@ public class S3StorageProvider implements CloudStorageProvider {
             builder.serviceConfiguration(S3Configuration.builder()
                 .pathStyleAccessEnabled(true)
                 .build());
-            // Supply static dev credentials if none present in environment for local endpoints
-            builder.credentialsProvider(StaticCredentialsProvider.create(
-                AwsBasicCredentials.create("test", "test")
-            ));
+            // Prefer environment/standard AWS credentials (e.g., MINIO credentials), falling back to dev credentials
+            builder.credentialsProvider(AwsCredentialsProviderChain.builder()
+                .addCredentialsProvider(DefaultCredentialsProvider.create())
+                .addCredentialsProvider(StaticCredentialsProvider.create(AwsBasicCredentials.create("test", "test")))
+                .build());
         } else {
             builder.credentialsProvider(DefaultCredentialsProvider.create());
         }
@@ -85,6 +93,35 @@ public class S3StorageProvider implements CloudStorageProvider {
         this.bucket = Objects.requireNonNull(bucket, "bucket must not be null");
         this.s3Client = Objects.requireNonNull(s3Client, "s3Client must not be null");
         this.ownsClient = false;
+    }
+
+    @Override
+    public void ensureStorageReady() throws IOException {
+        try {
+            s3Client.headBucket(HeadBucketRequest.builder().bucket(bucket).build());
+            log.debug("Verified S3 bucket [{}] exists", bucket);
+        } catch (NoSuchBucketException e) {
+            createTargetBucket();
+        } catch (S3Exception e) {
+            if (e.statusCode() == 404) {
+                createTargetBucket();
+            } else {
+                throw new IOException("Failed to verify S3 bucket [" + bucket + "]: " + e.getMessage(), e);
+            }
+        } catch (Exception e) {
+            throw new IOException("Failed to connect to S3 bucket [" + bucket + "]: " + e.getMessage(), e);
+        }
+    }
+
+    private void createTargetBucket() throws IOException {
+        try {
+            s3Client.createBucket(CreateBucketRequest.builder().bucket(bucket).build());
+            log.info("Auto-created target S3 bucket [{}]", bucket);
+        } catch (BucketAlreadyOwnedByYouException | BucketAlreadyExistsException e) {
+            log.debug("Target S3 bucket [{}] already exists", bucket);
+        } catch (Exception e) {
+            throw new IOException("Failed to auto-create S3 bucket [" + bucket + "]: " + e.getMessage(), e);
+        }
     }
 
     @Override

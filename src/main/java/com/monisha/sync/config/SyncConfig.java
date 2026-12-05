@@ -25,6 +25,7 @@ public class SyncConfig {
     private String s3EndpointOverride;
     private long debounceMs;
     private int metricsPort;
+    private int dashboardPort = 8085;
     private String conflictStrategy = "KEEP_BOTH";
     private boolean aiIndexingEnabled = false;
     private List<String> ignorePatterns = new ArrayList<>();
@@ -128,6 +129,14 @@ public class SyncConfig {
         this.metricsPort = metricsPort;
     }
 
+    public int getDashboardPort() {
+        return dashboardPort > 0 ? dashboardPort : 8085;
+    }
+
+    public void setDashboardPort(int dashboardPort) {
+        this.dashboardPort = dashboardPort;
+    }
+
     public String getConflictStrategy() {
         return conflictStrategy != null ? conflictStrategy : "KEEP_BOTH";
     }
@@ -170,6 +179,7 @@ public class SyncConfig {
         SyncConfig that = (SyncConfig) o;
         return debounceMs == that.debounceMs &&
                 metricsPort == that.metricsPort &&
+                dashboardPort == that.dashboardPort &&
                 aiIndexingEnabled == that.aiIndexingEnabled &&
                 Objects.equals(watchDirectory, that.watchDirectory) &&
                 Objects.equals(s3Bucket, that.s3Bucket) &&
@@ -181,7 +191,7 @@ public class SyncConfig {
 
     @Override
     public int hashCode() {
-        return Objects.hash(watchDirectory, s3Bucket, s3Region, s3EndpointOverride, debounceMs, metricsPort, conflictStrategy, aiIndexingEnabled, ignorePatterns);
+        return Objects.hash(watchDirectory, s3Bucket, s3Region, s3EndpointOverride, debounceMs, metricsPort, dashboardPort, conflictStrategy, aiIndexingEnabled, ignorePatterns);
     }
 
     @Override
@@ -193,6 +203,7 @@ public class SyncConfig {
                 ", s3EndpointOverride='" + s3EndpointOverride + '\'' +
                 ", debounceMs=" + debounceMs +
                 ", metricsPort=" + metricsPort +
+                ", dashboardPort=" + dashboardPort +
                 ", conflictStrategy='" + conflictStrategy + '\'' +
                 ", aiIndexingEnabled=" + aiIndexingEnabled +
                 ", ignorePatterns=" + ignorePatterns +

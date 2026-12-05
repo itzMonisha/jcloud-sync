@@ -65,6 +65,13 @@ public interface CloudStorageProvider extends AutoCloseable {
     Optional<RemoteObjectMetadata> getObjectMetadata(String remoteKey) throws IOException;
 
     /**
+     * Ensures the underlying storage bucket or root directory exists before sync operations.
+     *
+     * @throws IOException if storage initialization fails
+     */
+    default void ensureStorageReady() throws IOException {}
+
+    /**
      * Checks if a remote object exists.
      */
     default boolean exists(String remoteKey) throws IOException {

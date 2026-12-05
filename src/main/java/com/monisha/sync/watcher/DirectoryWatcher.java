@@ -28,7 +28,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 /**
- * Watches a root directory recursively using Java NIO WatchService with debounce coalescing
+ * Watches a root directory recursively using Java NIO WatchService with
+ * debounce coalescing
  * and glob ignore filtering.
  */
 public class DirectoryWatcher implements AutoCloseable {
@@ -53,21 +54,20 @@ public class DirectoryWatcher implements AutoCloseable {
         final Path relativePath;
         ChangeType changeType;
         ScheduledFuture<?> scheduledFuture;
-        long lastUpdated;
 
         DebounceItem(Path fullPath, Path relativePath, ChangeType changeType) {
             this.fullPath = fullPath;
             this.relativePath = relativePath;
             this.changeType = changeType;
-            this.lastUpdated = System.currentTimeMillis();
         }
     }
 
     public DirectoryWatcher(Path rootDirectory,
-                            long debounceMs,
-                            IgnoreMatcher ignoreMatcher,
-                            Consumer<FileChangeEvent> listener) throws IOException {
-        this.rootDirectory = Objects.requireNonNull(rootDirectory, "rootDirectory must not be null").toAbsolutePath().normalize();
+            long debounceMs,
+            IgnoreMatcher ignoreMatcher,
+            Consumer<FileChangeEvent> listener) throws IOException {
+        this.rootDirectory = Objects.requireNonNull(rootDirectory, "rootDirectory must not be null").toAbsolutePath()
+                .normalize();
         this.debounceMs = debounceMs > 0 ? debounceMs : 500;
         this.ignoreMatcher = ignoreMatcher;
         this.listener = Objects.requireNonNull(listener, "listener must not be null");
@@ -82,11 +82,10 @@ public class DirectoryWatcher implements AutoCloseable {
 
     public DirectoryWatcher(SyncConfig config, Consumer<FileChangeEvent> listener) throws IOException {
         this(
-            Path.of(config.getWatchDirectory()),
-            config.getDebounceMs(),
-            config.createIgnoreMatcher(),
-            listener
-        );
+                Path.of(config.getWatchDirectory()),
+                config.getDebounceMs(),
+                config.createIgnoreMatcher(),
+                listener);
     }
 
     /**
@@ -139,7 +138,8 @@ public class DirectoryWatcher implements AutoCloseable {
                 Path relative = rootDirectory.relativize(child);
 
                 // Ignore filter check
-                if (ignoreMatcher != null && (ignoreMatcher.matches(rootDirectory, child) || ignoreMatcher.matches(relative))) {
+                if (ignoreMatcher != null
+                        && (ignoreMatcher.matches(rootDirectory, child) || ignoreMatcher.matches(relative))) {
                     log.debug("Ignored event on [{}] matching pattern", relative);
                     continue;
                 }
@@ -183,7 +183,8 @@ public class DirectoryWatcher implements AutoCloseable {
                 }
 
                 // Coalesce rapid changes:
-                // 1. CREATED then DELETED before debounce finishes: ephemeral file -> discard completely
+                // 1. CREATED then DELETED before debounce finishes: ephemeral file -> discard
+                // completely
                 if (item.changeType == ChangeType.CREATED && newType == ChangeType.DELETED) {
                     pendingEvents.remove(relativePath);
                     return;
@@ -201,11 +202,12 @@ public class DirectoryWatcher implements AutoCloseable {
                     item.changeType = newType;
                 }
 
-                item.lastUpdated = System.currentTimeMillis();
-                item.scheduledFuture = debounceExecutor.schedule(() -> dispatch(relativePath), debounceMs, TimeUnit.MILLISECONDS);
+                item.scheduledFuture = debounceExecutor.schedule(() -> dispatch(relativePath), debounceMs,
+                        TimeUnit.MILLISECONDS);
             } else {
                 DebounceItem newItem = new DebounceItem(fullPath, relativePath, newType);
-                newItem.scheduledFuture = debounceExecutor.schedule(() -> dispatch(relativePath), debounceMs, TimeUnit.MILLISECONDS);
+                newItem.scheduledFuture = debounceExecutor.schedule(() -> dispatch(relativePath), debounceMs,
+                        TimeUnit.MILLISECONDS);
                 pendingEvents.put(relativePath, newItem);
             }
         }
@@ -218,7 +220,8 @@ public class DirectoryWatcher implements AutoCloseable {
         }
         if (item != null) {
             try {
-                listener.accept(new FileChangeEvent(item.fullPath, item.relativePath, item.changeType, System.currentTimeMillis()));
+                listener.accept(new FileChangeEvent(item.fullPath, item.relativePath, item.changeType,
+                        System.currentTimeMillis()));
             } catch (Exception e) {
                 log.error("Error dispatching FileChangeEvent for [{}]", relativePath, e);
             }
@@ -242,7 +245,8 @@ public class DirectoryWatcher implements AutoCloseable {
 
         for (DebounceItem item : toDispatch.values()) {
             try {
-                listener.accept(new FileChangeEvent(item.fullPath, item.relativePath, item.changeType, System.currentTimeMillis()));
+                listener.accept(new FileChangeEvent(item.fullPath, item.relativePath, item.changeType,
+                        System.currentTimeMillis()));
             } catch (Exception e) {
                 log.error("Error flushing FileChangeEvent for [{}]", item.relativePath, e);
             }
@@ -260,11 +264,10 @@ public class DirectoryWatcher implements AutoCloseable {
             return;
         }
         WatchKey key = dir.register(
-            watchService,
-            StandardWatchEventKinds.ENTRY_CREATE,
-            StandardWatchEventKinds.ENTRY_MODIFY,
-            StandardWatchEventKinds.ENTRY_DELETE
-        );
+                watchService,
+                StandardWatchEventKinds.ENTRY_CREATE,
+                StandardWatchEventKinds.ENTRY_MODIFY,
+                StandardWatchEventKinds.ENTRY_DELETE);
         watchKeys.put(key, dir);
     }
 

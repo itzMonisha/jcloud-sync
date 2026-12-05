@@ -37,6 +37,13 @@ public class LocalMockStorageProvider implements CloudStorageProvider {
     }
 
     @Override
+    public void ensureStorageReady() throws IOException {
+        if (!Files.exists(mockBucketRoot)) {
+            Files.createDirectories(mockBucketRoot);
+        }
+    }
+
+    @Override
     public RemoteObjectMetadata uploadFile(Path localFile, String remoteKey) throws IOException {
         Objects.requireNonNull(localFile, "localFile must not be null");
         Objects.requireNonNull(remoteKey, "remoteKey must not be null");

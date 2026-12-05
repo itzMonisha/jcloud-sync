@@ -1,0 +1,11 @@
+JCloudSync Architecture & Faculty Review Summary
+
+Project: Distributed Cloud File-Sync Daemon & AI Semantic Indexer
+Tech Stack: Java 21 (Virtual Threads), AWS S3 / MinIO, SQLite (WAL Mode), Docker Compose, Gemini AI
+
+Key Highlights Demonstrated:
+1. Bidirectional Real-Time Synchronization using Java NIO WatchService with 500ms sliding debounce.
+2. Content-Addressable Deduplication via SHA-256 cryptographic hashing to eliminate redundant cloud transfers.
+3. High-Throughput Bounded Concurrency combining Java 21 Virtual Threads with a Semaphore(8) backpressure gate.
+4. Fault-Tolerant Resilience featuring Exponential Backoff with Full Jitter and a Dead-Letter Queue.
+5. AI-Powered Semantic Indexing extracting automatic summaries and searchable topic tags for instant retrieval.

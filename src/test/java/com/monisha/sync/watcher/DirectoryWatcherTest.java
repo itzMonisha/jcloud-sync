@@ -4,10 +4,8 @@ import com.monisha.sync.config.IgnoreMatcher;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -33,7 +31,8 @@ class DirectoryWatcherTest {
         })) {
             watcher.start();
 
-            // Simulate rapid editor saves: create and write to the same file 4 times in quick succession (< 50ms intervals)
+            // Simulate rapid editor saves: create and write to the same file 4 times in
+            // quick succession (< 50ms intervals)
             Path targetFile = tempDir.resolve("rapid_edit.txt");
             Files.writeString(targetFile, "Version 1\n");
             Thread.sleep(40);
@@ -115,7 +114,8 @@ class DirectoryWatcherTest {
         try (DirectoryWatcher watcher = new DirectoryWatcher(tempDir, 500, ignoreMatcher, events::add)) {
             watcher.start();
 
-            // Create a temporary file and delete it immediately before debounce window expires
+            // Create a temporary file and delete it immediately before debounce window
+            // expires
             Path ephemeralFile = tempDir.resolve("ephemeral.dat");
             Files.writeString(ephemeralFile, "ephemeral content");
             Thread.sleep(50);
@@ -124,7 +124,8 @@ class DirectoryWatcherTest {
             // Wait for debounce window to pass
             Thread.sleep(700);
 
-            // Because file was created and deleted within debounce window, it should be canceled completely
+            // Because file was created and deleted within debounce window, it should be
+            // canceled completely
             assertEquals(0, events.size(), "Ephemeral file created and deleted before debounce must produce 0 events");
         }
     }

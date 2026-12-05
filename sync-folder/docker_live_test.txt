@@ -1,0 +1,1 @@
+﻿Live Docker + MinIO sync verified!

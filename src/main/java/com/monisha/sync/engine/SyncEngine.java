@@ -25,9 +25,9 @@ import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -41,7 +41,8 @@ import java.util.concurrent.Semaphore;
 
 /**
  * Orchestrator reconciling local file system state with remote cloud storage.
- * Uses Java 21 Virtual Threads with bounded concurrency, exponential backoff retries,
+ * Uses Java 21 Virtual Threads with bounded concurrency, exponential backoff
+ * retries,
  * dead-letter logging, and an optional AI Metadata & Semantic Indexing hook.
  */
 public class SyncEngine {
@@ -58,28 +59,32 @@ public class SyncEngine {
     private final RetryExecutor retryExecutor;
     private final DeadLetterQueue deadLetterQueue;
     private final GeminiMetadataExtractor aiExtractor;
+    private volatile SyncResult lastSyncResult = SyncResult.empty();
+    private volatile Instant lastSyncTimestamp;
+    private volatile boolean storageInitialized = false;
 
     public SyncEngine(Path localWatchDirectory,
-                      CloudStorageProvider cloudStorage,
-                      SyncStateStore stateStore,
-                      IgnoreMatcher ignoreMatcher,
-                      ConflictResolutionStrategy conflictStrategy) {
+            CloudStorageProvider cloudStorage,
+            SyncStateStore stateStore,
+            IgnoreMatcher ignoreMatcher,
+            ConflictResolutionStrategy conflictStrategy) {
         this(localWatchDirectory, cloudStorage, stateStore, ignoreMatcher, conflictStrategy, 8,
-            new RetryExecutor(3, 150, 3000, 2.0, 0.25),
-            new DeadLetterQueue(localWatchDirectory.resolve(".jcloud").resolve("dead_letter.log")),
-            null);
+                new RetryExecutor(3, 150, 3000, 2.0, 0.25),
+                new DeadLetterQueue(localWatchDirectory.resolve(".jcloud").resolve("dead_letter.log")),
+                null);
     }
 
     public SyncEngine(Path localWatchDirectory,
-                      CloudStorageProvider cloudStorage,
-                      SyncStateStore stateStore,
-                      IgnoreMatcher ignoreMatcher,
-                      ConflictResolutionStrategy conflictStrategy,
-                      int maxConcurrentTransfers,
-                      RetryExecutor retryExecutor,
-                      DeadLetterQueue deadLetterQueue,
-                      GeminiMetadataExtractor aiExtractor) {
-        this.localWatchDirectory = Objects.requireNonNull(localWatchDirectory, "localWatchDirectory must not be null").toAbsolutePath().normalize();
+            CloudStorageProvider cloudStorage,
+            SyncStateStore stateStore,
+            IgnoreMatcher ignoreMatcher,
+            ConflictResolutionStrategy conflictStrategy,
+            int maxConcurrentTransfers,
+            RetryExecutor retryExecutor,
+            DeadLetterQueue deadLetterQueue,
+            GeminiMetadataExtractor aiExtractor) {
+        this.localWatchDirectory = Objects.requireNonNull(localWatchDirectory, "localWatchDirectory must not be null")
+                .toAbsolutePath().normalize();
         this.cloudStorage = Objects.requireNonNull(cloudStorage, "cloudStorage must not be null");
         this.stateStore = Objects.requireNonNull(stateStore, "stateStore must not be null");
         this.ignoreMatcher = ignoreMatcher;
@@ -92,26 +97,26 @@ public class SyncEngine {
 
     public SyncEngine(SyncConfig config, CloudStorageProvider cloudStorage, SyncStateStore stateStore) {
         this(
-            Path.of(config.getWatchDirectory()),
-            cloudStorage,
-            stateStore,
-            config.createIgnoreMatcher(),
-            config.getConflictResolutionStrategy(),
-            8,
-            new RetryExecutor(3, 150, 3000, 2.0, 0.25),
-            new DeadLetterQueue(Path.of(config.getWatchDirectory()).resolve(".jcloud").resolve("dead_letter.log")),
-            config.isAiIndexingEnabled() ? new GeminiMetadataExtractor() : null
-        );
+                Path.of(config.getWatchDirectory()),
+                cloudStorage,
+                stateStore,
+                config.createIgnoreMatcher(),
+                config.getConflictResolutionStrategy(),
+                8,
+                new RetryExecutor(3, 150, 3000, 2.0, 0.25),
+                new DeadLetterQueue(Path.of(config.getWatchDirectory()).resolve(".jcloud").resolve("dead_letter.log")),
+                config.isAiIndexingEnabled() ? new GeminiMetadataExtractor() : null);
     }
 
     /**
-     * Executes a complete bidirectional reconciliation pass using Java 21 Virtual Threads.
+     * Executes a complete bidirectional reconciliation pass using Java 21 Virtual
+     * Threads.
      *
      * @return SyncResult summarizing operations performed
      */
     public synchronized SyncResult reconcile() {
         log.info("Starting bidirectional reconciliation on [{}] with strategy [{}] (AI Indexing: {})",
-            localWatchDirectory, conflictStrategy, (aiExtractor != null ? "ENABLED" : "DISABLED"));
+                localWatchDirectory, conflictStrategy, (aiExtractor != null ? "ENABLED" : "DISABLED"));
 
         List<String> uploaded = new CopyOnWriteArrayList<>();
         List<String> downloaded = new CopyOnWriteArrayList<>();
@@ -125,6 +130,8 @@ public class SyncEngine {
             if (!Files.exists(localWatchDirectory)) {
                 Files.createDirectories(localWatchDirectory);
             }
+            retryExecutor.executeVoid(cloudStorage::ensureStorageReady, "ENSURE_BUCKET");
+            storageInitialized = true;
 
             Map<String, Path> localFiles = scanLocalFiles();
             Map<String, RemoteObjectMetadata> remoteObjects = scanRemoteObjects();
@@ -194,26 +201,37 @@ public class SyncEngine {
                         String remoteHash = resolveRemoteHash(relPath, remoteMeta);
 
                         if (remoteHash != null && localFp.sha256Hash().equalsIgnoreCase(remoteHash)) {
-                            // Ensure metadata is saved if available
-                            DocumentAiMetadata aiMeta = DocumentAiMetadata.empty();
-                            if (aiExtractor != null && isAiIndexable(localPath)) {
-                                aiMeta = aiExtractor.extractMetadata(localPath);
+                            // Preserve existing AI metadata to avoid redundant API calls on unchanged files
+                            String summary = stateOpt.map(FileState::summary).orElse("");
+                            List<String> tags = stateOpt.map(FileState::tags).orElse(List.of());
+                            boolean needsAiMetadata = aiExtractor != null && isAiIndexable(localPath)
+                                    && (summary.isBlank() && tags.isEmpty());
+                            if (needsAiMetadata) {
+                                DocumentAiMetadata aiMeta = aiExtractor.extractMetadata(localPath);
+                                summary = aiMeta.summary();
+                                tags = aiMeta.tags();
                             }
-                            stateStore.upsert(new FileState(
-                                relPath,
-                                localFp.sha256Hash(),
-                                localFp.lastModifiedEpoch(),
-                                SyncStatus.SYNCED,
-                                localFp.sizeBytes(),
-                                aiMeta.summary(),
-                                aiMeta.tags()
-                            ));
+                            if (stateOpt.isEmpty()
+                                    || !localFp.sha256Hash().equalsIgnoreCase(stateOpt.get().sha256Hash())
+                                    || stateOpt.get().syncStatus() != SyncStatus.SYNCED
+                                    || needsAiMetadata) {
+                                stateStore.upsert(new FileState(
+                                        relPath,
+                                        localFp.sha256Hash(),
+                                        localFp.lastModifiedEpoch(),
+                                        SyncStatus.SYNCED,
+                                        localFp.sizeBytes(),
+                                        summary,
+                                        tags));
+                            }
                             skipped.add(relPath);
                             continue;
                         }
 
-                        boolean localChanged = stateOpt.isEmpty() || !localFp.sha256Hash().equalsIgnoreCase(stateOpt.get().sha256Hash());
-                        boolean remoteChanged = stateOpt.isEmpty() || remoteHash == null || !remoteHash.equalsIgnoreCase(stateOpt.get().sha256Hash());
+                        boolean localChanged = stateOpt.isEmpty()
+                                || !localFp.sha256Hash().equalsIgnoreCase(stateOpt.get().sha256Hash());
+                        boolean remoteChanged = stateOpt.isEmpty() || remoteHash == null
+                                || !remoteHash.equalsIgnoreCase(stateOpt.get().sha256Hash());
 
                         if (localChanged && !remoteChanged) {
                             executor.submit(() -> executeTransfer(relPath, "UPLOAD", () -> {
@@ -244,9 +262,13 @@ public class SyncEngine {
             errors.add("FATAL: " + e.getMessage());
         }
 
-        SyncResult result = new SyncResult(uploaded, downloaded, skipped, conflicts, deletedLocal, deletedRemote, errors);
+        SyncResult result = new SyncResult(uploaded, downloaded, skipped, conflicts, deletedLocal, deletedRemote,
+                errors);
+        this.lastSyncResult = result;
+        this.lastSyncTimestamp = Instant.now();
         log.info("Reconciliation finished: uploaded={}, downloaded={}, skipped={}, conflictsResolved={}, errors={}",
-            result.uploadedCount(), result.downloadedCount(), result.skippedCount(), result.conflictsResolvedCount(), errors.size());
+                result.uploadedCount(), result.downloadedCount(), result.skippedCount(),
+                result.conflictsResolvedCount(), errors.size());
         return result;
     }
 
@@ -264,7 +286,8 @@ public class SyncEngine {
             errors.add(relPath + " [" + operation + "]: " + e.getMessage());
             try {
                 stateStore.updateStatus(relPath, SyncStatus.CONFLICT);
-            } catch (Exception ignored) {}
+            } catch (Exception ignored) {
+            }
         }
     }
 
@@ -285,6 +308,10 @@ public class SyncEngine {
         }
 
         try {
+            if (!storageInitialized) {
+                retryExecutor.executeVoid(cloudStorage::ensureStorageReady, "ENSURE_BUCKET");
+                storageInitialized = true;
+            }
             if (event.changeType() == ChangeType.DELETED) {
                 retryExecutor.executeVoid(() -> {
                     cloudStorage.deleteFile(relPath);
@@ -302,7 +329,8 @@ public class SyncEngine {
             deadLetterQueue.recordFailure(relPath, event.changeType().name(), e, retryExecutor.getMaxAttempts());
             try {
                 stateStore.updateStatus(relPath, SyncStatus.CONFLICT);
-            } catch (Exception ignored) {}
+            } catch (Exception ignored) {
+            }
         }
     }
 
@@ -320,14 +348,13 @@ public class SyncEngine {
         }
 
         stateStore.upsert(new FileState(
-            relPath,
-            fp.sha256Hash(),
-            fp.lastModifiedEpoch(),
-            SyncStatus.SYNCED,
-            fp.sizeBytes(),
-            aiMeta.summary(),
-            aiMeta.tags()
-        ));
+                relPath,
+                fp.sha256Hash(),
+                fp.lastModifiedEpoch(),
+                SyncStatus.SYNCED,
+                fp.sizeBytes(),
+                aiMeta.summary(),
+                aiMeta.tags()));
         log.info("Uploaded [{}] (SHA-256: {})", relPath, fp.sha256Hash());
     }
 
@@ -345,18 +372,18 @@ public class SyncEngine {
         }
 
         stateStore.upsert(new FileState(
-            relPath,
-            fp.sha256Hash(),
-            fp.lastModifiedEpoch(),
-            SyncStatus.SYNCED,
-            fp.sizeBytes(),
-            aiMeta.summary(),
-            aiMeta.tags()
-        ));
+                relPath,
+                fp.sha256Hash(),
+                fp.lastModifiedEpoch(),
+                SyncStatus.SYNCED,
+                fp.sizeBytes(),
+                aiMeta.summary(),
+                aiMeta.tags()));
         log.info("Downloaded [{}] (SHA-256: {})", relPath, fp.sha256Hash());
     }
 
-    private void resolveConflict(String relPath, Path localPath, FileFingerprint localFp, RemoteObjectMetadata remoteMeta)
+    private void resolveConflict(String relPath, Path localPath, FileFingerprint localFp,
+            RemoteObjectMetadata remoteMeta)
             throws IOException, java.sql.SQLException {
         log.warn("Conflict detected on [{}]! Applying resolution strategy: {}", relPath, conflictStrategy);
 
@@ -377,23 +404,24 @@ public class SyncEngine {
                 String conflictRelPath = localWatchDirectory.relativize(conflictFilePath).toString().replace('\\', '/');
                 FileFingerprint conflictFp = FileHasher.computeFingerprint(conflictFilePath);
                 stateStore.upsert(new FileState(
-                    conflictRelPath,
-                    conflictFp.sha256Hash(),
-                    conflictFp.lastModifiedEpoch(),
-                    SyncStatus.CONFLICT,
-                    conflictFp.sizeBytes(),
-                    "Conflicted local version preserved",
-                    List.of("conflict")
-                ));
+                        conflictRelPath,
+                        conflictFp.sha256Hash(),
+                        conflictFp.lastModifiedEpoch(),
+                        SyncStatus.CONFLICT,
+                        conflictFp.sizeBytes(),
+                        "Conflicted local version preserved",
+                        List.of("conflict")));
 
                 downloadRemoteFile(relPath, localPath);
-                log.info("Conflict resolved via KEEP_BOTH: local saved to [{}] and remote saved to [{}]", conflictRelPath, relPath);
+                log.info("Conflict resolved via KEEP_BOTH: local saved to [{}] and remote saved to [{}]",
+                        conflictRelPath, relPath);
             }
         }
     }
 
     private boolean isAiIndexable(Path path) {
-        if (path == null || path.getFileName() == null) return false;
+        if (path == null || path.getFileName() == null)
+            return false;
         String name = path.getFileName().toString().toLowerCase();
         return name.endsWith(".md") || name.endsWith(".txt") || name.endsWith(".pdf");
     }
@@ -491,5 +519,13 @@ public class SyncEngine {
 
     public GeminiMetadataExtractor getAiExtractor() {
         return aiExtractor;
+    }
+
+    public SyncResult getLastSyncResult() {
+        return lastSyncResult;
+    }
+
+    public Instant getLastSyncTimestamp() {
+        return lastSyncTimestamp;
     }
 }
